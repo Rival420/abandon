@@ -1,6 +1,9 @@
 """The pipeline: enumerate -> passive analysis -> correlate -> gated active analysis."""
 from __future__ import annotations
 
+import re
+import urllib.parse
+
 from .base import Analyzer, Enumerator
 from .correlate import correlate
 from .models import Asset, Finding
@@ -22,11 +25,24 @@ def _dedupe_assets(assets: list[Asset]) -> list[Asset]:
     return out
 
 
-def _under_domain(host: str, domain: str) -> bool:
-    """True if host is the domain itself or a subdomain of it."""
-    h = host.strip().lower().rstrip(".")
+_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
+
+
+def _connect_host(asset: Asset) -> str:
+    """The hostname an active module actually connects to — parsed from asset.url so the
+    scope gate checks the same value the probe uses — lowercased and validated as a DNS
+    name. Returns '' if it is not a clean bare hostname (parser-differential guard)."""
+    h = (urllib.parse.urlsplit(asset.url).hostname or "").strip().lower().rstrip(".")
+    return h if _HOST_RE.match(h) else ""
+
+
+def _under_domain(asset: Asset, domain: str) -> bool:
+    """True if the asset's real connect-host is the domain itself or a subdomain of it."""
+    h = _connect_host(asset)
     d = domain.strip().lower().rstrip(".")
-    return bool(d) and (h == d or h.endswith("." + d))
+    return bool(h and d) and (h == d or h.endswith("." + d))
 
 
 class Runner:
@@ -44,8 +60,10 @@ class Runner:
         if not self.authorize:
             return False
         scope = self.authorize.strip().lower().lstrip("*.").rstrip(".")
-        host = asset.host.strip().lower().rstrip(".")
-        return bool(scope) and (host == scope or host.endswith("." + scope))
+        if not _HOST_RE.match(scope):
+            return False
+        host = _connect_host(asset)   # the real connect target, not the raw host string
+        return bool(host) and (host == scope or host.endswith("." + scope))
 
     def recon(self, domain: str) -> Report:
         assets = [Asset(domain=domain)]
@@ -57,7 +75,7 @@ class Runner:
         for m in self.modules:
             if isinstance(m, Enumerator) and m.passive:
                 assets.extend(m.enumerate(domain))
-        assets = [a for a in _dedupe_assets(assets) if _under_domain(a.host, domain)]
+        assets = [a for a in _dedupe_assets(assets) if _under_domain(a, domain)]
 
         # 2) passive analysis
         findings: list[Finding] = ctx["findings"]

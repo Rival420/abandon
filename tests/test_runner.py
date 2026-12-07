@@ -111,6 +111,16 @@ def test_scope_is_host_based_not_domain():
     assert not r._in_scope(Asset(domain="example.com", host="attacker.com"))
 
 
+def test_scope_rejects_host_parser_confusion():
+    r = Runner([], authorize="example.com")
+    # crafted so a naive suffix check on the raw host passes, but the real connect
+    # target (urlsplit of the URL) is evil.com -> must be OUT of scope.
+    assert not r._in_scope(Asset(domain="example.com", host="evil.com/x.example.com"))
+    assert not r._in_scope(Asset(domain="example.com", host="evil.com#.example.com"))
+    assert not r._in_scope(Asset(domain="example.com", host="evil.com:443/.example.com"))
+    assert r._in_scope(Asset(domain="example.com", host="vpn.example.com"))
+
+
 def test_report_sanitizes_control_chars():
     from abandon.runner import Report
     f = Finding(asset="h", lens="stack", severity="info",
