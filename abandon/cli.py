@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import os
 import sys
 
 from . import __version__
@@ -9,6 +11,24 @@ from .base import Enumerator
 from .registry import default_modules
 from .report import to_json, to_text
 from .runner import Runner
+
+
+def cmd_config(a: argparse.Namespace) -> int:
+    if a.set_shodan_key:
+        key = os.environ.get("SHODAN_API_KEY") or getpass.getpass("Shodan API key: ")
+        key = key.strip()
+        if not key:
+            print("[-] no key provided", file=sys.stderr)
+            return 2
+        path = os.path.expanduser("~/.config/abandon/shodan.key")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key + "\n")
+        print(f"[+] Shodan key stored at {path} (mode 0600) — never on a command line.")
+        return 0
+    print("nothing to do; try: abandon config --set-shodan-key", file=sys.stderr)
+    return 2
 
 
 def cmd_recon(a: argparse.Namespace) -> int:
@@ -49,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     m = sub.add_parser("modules", help="list modules and backend availability")
     m.set_defaults(func=cmd_modules)
+
+    c = sub.add_parser("config", help="store settings (e.g. Shodan key) securely")
+    c.add_argument("--set-shodan-key", action="store_true",
+                   help="read a key from $SHODAN_API_KEY or a hidden prompt; store it 0600")
+    c.set_defaults(func=cmd_config)
     return p
 
 

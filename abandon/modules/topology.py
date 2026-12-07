@@ -60,6 +60,7 @@ class TopologyProbe(Analyzer):
     lens = "topology-leak"
     scope = "asset"
     passive = False                     # active: only runs under --authorize
+    requires = ("lb",)                  # only probe hosts fingerprinted as a load balancer
 
     def available(self) -> bool:
         return resolve_tool("decrumb") is not None

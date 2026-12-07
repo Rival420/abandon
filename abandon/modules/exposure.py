@@ -24,16 +24,44 @@ def _first_lb_cookie(banner: str) -> str:
     return f"{m.group(1)}={m.group(2)}" if m else ""
 
 
+def _lb_vendor(banner: str) -> str:
+    b = banner or ""
+    if "NS-CACHE" in b.upper() or re.search(r"\bNSC_", b) or "/logon/LogonPoint" in b:
+        return "netscaler"
+    if re.search(r"\bBIGipServer", b):
+        return "f5"
+    if re.search(r"\bsto-id", b):
+        return "a10"
+    return ""
+
+
+def load_shodan_key() -> str:
+    """Resolve the Shodan key securely, without it ever being on a command line:
+      1. $SHODAN_API_KEY
+      2. $ABANDON_SHODAN_KEY_FILE, else ~/.config/abandon/shodan.key (mode 0600)
+    """
+    k = os.environ.get("SHODAN_API_KEY")
+    if k:
+        return k.strip()
+    path = os.environ.get("ABANDON_SHODAN_KEY_FILE") or \
+        os.path.expanduser("~/.config/abandon/shodan.key")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 class ShodanExposure(Enumerator):
     name = "shodan"
     lens = "exposure"
     passive = True
 
     def available(self) -> bool:
-        return bool(os.environ.get("SHODAN_API_KEY"))
+        return bool(load_shodan_key())
 
     def enumerate(self, domain: str) -> list[Asset]:
-        key = os.environ.get("SHODAN_API_KEY")
+        key = load_shodan_key()
         if not key:
             return []
         q = urllib.parse.quote(f"hostname:{domain}")
@@ -54,5 +82,8 @@ class ShodanExposure(Enumerator):
             server = (m.get("http") or {}).get("server") or m.get("product") or ""
             if server:
                 a.tags["server"] = server
+            vendor = _lb_vendor(m.get("data", ""))
+            if vendor:
+                a.tags["lb"] = vendor
             assets.append(a)
         return assets

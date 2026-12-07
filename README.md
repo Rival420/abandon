@@ -47,7 +47,7 @@ cd abandon && pip install -e .
 # optional external tools unlock more lenses:
 pipx install decrumb silentsaml           # the USP modules
 #   subfinder on PATH                       # subdomain enum
-#   export SHODAN_API_KEY=...               # exposure lens
+abandon config --set-shodan-key           # store the Shodan key 0600 (no key on a CLI)
 #   export VULNERS_API_KEY=...              # CVE lens
 ```
 Core is **zero‑dependency** (stdlib only). Every module **no‑ops gracefully** when its backend/key
@@ -76,13 +76,27 @@ Example (passive):
 
 | Lens | Module | Kind | Backend |
 |---|---|---|---|
-| exposure | `shodan` | enumerator (passive) | `SHODAN_API_KEY` |
+| exposure | `shodan` | enumerator (passive) | key via `config`/env/file |
 | exposure | `subfinder` | enumerator (passive) | `subfinder` on PATH |
+| stack | `lbdetect` | analyzer (passive) | 1 GET → tags NetScaler/F5/A10 edges |
 | stack | `stack` | analyzer (passive) | Server header from exposure |
 | cve | `cve` | analyzer (passive) | `VULNERS_API_KEY` + version |
 | **topology-leak** | `topology-decode` | analyzer (passive) | **decrumb** (decode captured cookie) |
 | **topology-leak** | `topology-probe` | analyzer (**active**) | **decrumb** `--auto` (gated) |
 | **auth-posture** | `authposture` | analyzer (passive) | **silentsaml** `discover` |
+
+## Autonomous LB → internal-IP leak
+
+`lbdetect` fingerprints each host (one GET) and tags NetScaler/F5/A10 edges; the active
+`topology-probe` then runs **decrumb only on those tagged hosts** — so `abandon recon <domain>
+--authorize <domain>` autonomously finds load-balancer internal-backend leaks with no manual
+targeting. (decrumb is gated to LB hosts, so it never hammers unrelated subdomains.)
+
+## Secure Shodan key
+
+Never put the key on a command line. `abandon config --set-shodan-key` reads it from
+`$SHODAN_API_KEY` or a hidden prompt and writes `~/.config/abandon/shodan.key` (mode `0600`);
+the exposure lens loads it from there (or `$SHODAN_API_KEY`, or `$ABANDON_SHODAN_KEY_FILE`).
 
 ## Authorization model
 

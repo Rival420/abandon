@@ -4,8 +4,27 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
+import urllib.error
+import urllib.request
+
+
+def http_probe(url: str, timeout: int = 8):
+    """Single lenient-TLS GET. Returns (status, set_cookie_list, headers) or (None, [], {}).
+    Used by light fingerprint modules — not aggressive probing."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:  # noqa: S310
+            return r.status, (r.headers.get_all("Set-Cookie") or []), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, (e.headers.get_all("Set-Cookie") or []), e.headers
+    except Exception:  # noqa: BLE001
+        return None, [], {}
 
 
 def resolve_tool(name: str) -> list[str] | None:
