@@ -45,6 +45,13 @@ def _under_domain(asset: Asset, domain: str) -> bool:
     return bool(h and d) and (h == d or h.endswith("." + d))
 
 
+def _safe_url(host: str, port) -> str:
+    """Rebuild a clean connect URL from a validated host, so modules can never connect
+    to anything but the exact hostname the scope gate approved (no userinfo/path/etc.)."""
+    p = port if isinstance(port, int) and 1 <= port <= 65535 else 443
+    return f"https://{host}" if p == 443 else f"https://{host}:{p}"
+
+
 class Runner:
     def __init__(self, modules: list, authorize: str | None = None, verbose: bool = False):
         self.modules = [m for m in modules if m.available()]
@@ -75,7 +82,12 @@ class Runner:
         for m in self.modules:
             if isinstance(m, Enumerator) and m.passive:
                 assets.extend(m.enumerate(domain))
-        assets = [a for a in _dedupe_assets(assets) if _under_domain(a, domain)]
+        kept = []
+        for a in _dedupe_assets(assets):
+            if _under_domain(a, domain):
+                a.url = _safe_url(_connect_host(a), a.port)  # modules connect to the validated host only
+                kept.append(a)
+        assets = kept
 
         # 2) passive analysis
         findings: list[Finding] = ctx["findings"]

@@ -121,6 +121,29 @@ def test_scope_rejects_host_parser_confusion():
     assert r._in_scope(Asset(domain="example.com", host="vpn.example.com"))
 
 
+class _MessyEnum(Enumerator):
+    name = "messy"
+    passive = True
+
+    def __init__(self, hosts):
+        self._hosts = hosts
+
+    def enumerate(self, domain):
+        return [Asset(domain=domain, host=h, port=p) for h, p in self._hosts]
+
+
+def test_active_url_canonicalized_to_validated_host():
+    rep = Runner([_MessyEnum([("vpn.example.com", 8443)])]).recon("example.com")
+    vpn = next(a for a in rep.assets if a.host == "vpn.example.com")
+    assert vpn.url == "https://vpn.example.com:8443"   # rebuilt from validated host
+
+
+def test_userinfo_host_is_filtered_and_never_connectable():
+    rep = Runner([_MessyEnum([("example.com@evil.com", 443)])]).recon("example.com")
+    # real host is evil.com -> dropped; no surviving asset can connect to evil.com
+    assert all("evil.com" not in a.url for a in rep.assets)
+
+
 def test_report_sanitizes_control_chars():
     from abandon.runner import Report
     f = Finding(asset="h", lens="stack", severity="info",
