@@ -11,17 +11,26 @@ import urllib.error
 import urllib.request
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects — a target could 302 us to an out-of-scope/internal host
+    we never validated. We read the Location header instead of chasing it."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def http_probe(url: str, timeout: int = 8):
-    """Single lenient-TLS GET. Returns (status, set_cookie_list, headers) or (None, [], {}).
-    Used by light fingerprint modules — not aggressive probing."""
+    """Single lenient-TLS GET that does NOT follow redirects. Returns
+    (status, set_cookie_list, headers) or (None, [], {})."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx), _NoRedirect())
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:  # noqa: S310
+        with opener.open(req, timeout=timeout) as r:  # noqa: S310
             return r.status, (r.headers.get_all("Set-Cookie") or []), r.headers
-    except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError as e:   # 3xx/4xx/5xx — headers still usable
         return e.code, (e.headers.get_all("Set-Cookie") or []), e.headers
     except Exception:  # noqa: BLE001
         return None, [], {}

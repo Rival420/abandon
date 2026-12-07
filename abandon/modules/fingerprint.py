@@ -34,7 +34,7 @@ class LbFingerprint(Analyzer):
     name = "lbdetect"
     lens = "stack"
     scope = "asset"
-    passive = True   # a single benign GET — ASM-grade recon, not aggressive probing
+    passive = False   # makes a live GET to the host -> active tier: gated by --authorize + in-scope
 
     def run(self, asset: Asset, ctx: dict) -> list[Finding]:
         status, cookies, headers = http_probe(asset.url)

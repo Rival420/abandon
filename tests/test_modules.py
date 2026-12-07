@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abandon.models import Asset  # noqa: E402
 from abandon.modules.exposure import _lb_vendor, load_shodan_key  # noqa: E402
-from abandon.modules.fingerprint import detect_lb  # noqa: E402
+from abandon.modules.fingerprint import LbFingerprint, detect_lb  # noqa: E402
 from abandon.modules.topology import TopologyProbe  # noqa: E402
 
 
@@ -32,6 +32,11 @@ def test_topology_probe_only_targets_lb_hosts():
     a = Asset(domain="x.com", host="vpn.x.com")
     a.tags["lb"] = "netscaler"
     assert tp.requirements_met(a)                                # tagged -> eligible
+
+
+def test_lbfingerprint_is_active():
+    # a live GET must be gated by --authorize, not run in the default passive pass
+    assert LbFingerprint().passive is False
 
 
 def test_shodan_key_from_env():

@@ -74,6 +74,12 @@ def test_active_gated_by_authorize():
     assert any(f.title == "active probe leak" for f in rep.findings)
 
 
+def test_correlation_not_duplicated_after_active():
+    rep = Runner(_modules(), authorize="example.com").recon("example.com")
+    titles = [f.title for f in rep.findings if f.lens == "correlation"]
+    assert len(titles) == len(set(titles))   # correlation recomputed once, not duplicated
+
+
 def test_active_scope_mismatch_blocks():
     rep = Runner(_modules(), authorize="other.com").recon("example.com")
     assert not any(f.title == "active probe leak" for f in rep.findings)

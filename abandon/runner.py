@@ -110,6 +110,8 @@ class Runner:
                 for a in assets:
                     if self._in_scope(a) and m.requirements_met(a):
                         findings.extend(m.run(a, ctx))
+            # recompute correlation over the full set (don't duplicate the passive pass)
+            findings[:] = [f for f in findings if f.lens != "correlation"]
             findings.extend(correlate(findings, assets))
 
         return Report(domain, assets, findings)
