@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <em>A defender's-perspective attack-surface framework.<br>
-  Give it a domain. Get back what an attacker would actually go for — not scanner noise.</em>
+  <em>Find what you abandoned — the attack surface you forgot you had.<br>
+  Give it a domain; get back what an attacker would actually go for, not scanner noise.</em>
 </p>
 
 <p align="center">
