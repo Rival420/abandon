@@ -1,0 +1,123 @@
+<p align="center">
+  <img src="static/abandon-banner.png" alt="abandon — find what you abandoned" width="100%">
+</p>
+
+<p align="center">
+  <em>A defender's-perspective attack-surface framework.<br>
+  Give it a domain. Get back what an attacker would actually go for — not scanner noise.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Rival420/abandon/actions/workflows/ci.yml"><img src="https://github.com/Rival420/abandon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-blue" alt="python 3.9+">
+  <img src="https://img.shields.io/badge/core-zero--dependency-brightgreen" alt="zero dependencies">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
+</p>
+
+> [!WARNING]
+> **Authorized use only.** `abandon` is reconnaissance tooling. Passive modules query public
+> datasets (Shodan, Microsoft realm metadata) and don't touch the target. **Active modules
+> (live probing) only run under `--authorize` and against a scope you own or are contracted to
+> test.** You are responsible for staying in scope and in the law.
+
+---
+
+## Why
+
+Scanners give you a flat list of ports and CVEs. A defender cares about a different question:
+**what's the path an attacker actually takes?** `abandon` runs real-finding *lenses* and —
+critically — **correlates them** into attacker‑ROI‑ranked narratives.
+
+The commodity lenses (subdomains, stack, CVE) are thin adapters over existing tools. The moat is
+two things:
+
+1. **Special modules built from real findings** — [`decrumb`](https://github.com/Rival420/decrumb)
+   (load‑balancer persistence cookie → internal backend IP leak) and
+   [`silentsaml`](https://github.com/Rival420/silentsaml) (WS‑Trust → Entra **MFA‑bypass**
+   susceptibility).
+2. **The correlation layer** — a scanner lists; `abandon` *reasons* across lenses on the same
+   asset: *"F5 on `vpn.corp` leaks internal `10.1.1.5:443` + the tenant is federated with an active
+   WS‑Trust endpoint → one credential + one pivot target."*
+
+## Install
+
+```bash
+git clone https://github.com/Rival420/abandon.git
+cd abandon && pip install -e .
+# optional external tools unlock more lenses:
+pipx install decrumb silentsaml           # the USP modules
+#   subfinder on PATH                       # subdomain enum
+#   export SHODAN_API_KEY=...               # exposure lens
+#   export VULNERS_API_KEY=...              # CVE lens
+```
+Core is **zero‑dependency** (stdlib only). Every module **no‑ops gracefully** when its backend/key
+is absent — run `abandon modules` to see what's live.
+
+## Quickstart
+
+```bash
+abandon recon example.com                  # passive only (safe, OSINT)
+abandon recon example.com --json           # machine-readable
+abandon modules                            # which lenses are available here
+abandon recon example.com --authorize example.com   # enable ACTIVE probing (in-scope)
+```
+
+Example (passive):
+```
+# abandon — attack surface: example.com
+🟠 HIGH     correlation   vpn.example.com
+    Internal backend exposed behind F5 BIG-IP
+    ↳ F5 BIG-IP on vpn.example.com leaks its internal backend 10.1.1.5:443; map the segment and pivot.
+⚪ INFO     auth-posture  example.com
+    Entra tenant is Managed (no WS-Trust bypass)
+```
+
+## Modules
+
+| Lens | Module | Kind | Backend |
+|---|---|---|---|
+| exposure | `shodan` | enumerator (passive) | `SHODAN_API_KEY` |
+| exposure | `subfinder` | enumerator (passive) | `subfinder` on PATH |
+| stack | `stack` | analyzer (passive) | Server header from exposure |
+| cve | `cve` | analyzer (passive) | `VULNERS_API_KEY` + version |
+| **topology-leak** | `topology-decode` | analyzer (passive) | **decrumb** (decode captured cookie) |
+| **topology-leak** | `topology-probe` | analyzer (**active**) | **decrumb** `--auto` (gated) |
+| **auth-posture** | `authposture` | analyzer (passive) | **silentsaml** `discover` |
+
+## Authorization model
+
+Baked into the runner, not left to each module:
+- `recon <domain>` runs **passive modules only** by default.
+- Active modules declare `passive = False` and **only execute** when `--authorize <scope>` is
+  passed **and** the asset is inside that scope. A scanner you can safely point at OSINT‑only.
+
+## Architecture
+
+```
+domain
+  → enumerate   (subdomains, shodan)              passive
+  → analyze     (stack → cve, topology, authposture)  passive
+  → correlate   (chain lenses → attack-path findings)   ← the moat
+  → analyze     (active probes)                   only with --authorize
+  → report      (ranked by attacker ROI)
+```
+Add a lens by subclassing `Enumerator` or `Analyzer` (`abandon/base.py`) and registering it in
+`abandon/registry.py`. Integration with external tools is **subprocess + JSON**, so each tool stays
+independently versioned and publishable.
+
+## Roadmap
+
+- live stack/version fingerprint (httpx/nuclei) to light up the CVE lens
+- more correlation rules (exposed GlobalProtect/NetScaler + known‑CVE → prioritized edge)
+- HTML/markdown report export; per‑run diffing ("what newly surfaced")
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+ruff check . && pytest -q
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Built as the orchestration layer over `decrumb` + `silentsaml`.
