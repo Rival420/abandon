@@ -84,3 +84,36 @@ def test_report_renderers():
     assert "attack surface: example.com" in to_text(rep, color=False)
     import json
     assert json.loads(to_json(rep))["domain"] == "example.com"
+
+
+class OffDomainExposure(Enumerator):
+    name = "offdomain"
+    passive = True
+
+    def enumerate(self, domain):
+        good = Asset(domain=domain, host=f"vpn.{domain}")
+        evil = Asset(domain=domain, host="attacker-unrelated.com")  # off-domain
+        return [good, evil]
+
+
+def test_offdomain_assets_filtered():
+    rep = Runner([OffDomainExposure()]).recon("example.com")
+    hosts = {a.host for a in rep.assets}
+    assert "vpn.example.com" in hosts
+    assert "attacker-unrelated.com" not in hosts     # enumerator must not inject off-domain
+
+
+def test_scope_is_host_based_not_domain():
+    r = Runner([], authorize="example.com")
+    assert r._in_scope(Asset(domain="example.com", host="vpn.example.com"))
+    assert r._in_scope(Asset(domain="example.com", host="example.com"))
+    # same recon domain but host NOT under the scope -> must be OUT of scope (the bypass)
+    assert not r._in_scope(Asset(domain="example.com", host="attacker.com"))
+
+
+def test_report_sanitizes_control_chars():
+    from abandon.runner import Report
+    f = Finding(asset="h", lens="stack", severity="info",
+                title="Stack: \x1b[31mEVIL", attacker_value="pivot\x9bhere")
+    txt = to_text(Report("example.com", [], [f]), color=False)
+    assert "\x1b" not in txt and "\x9b" not in txt

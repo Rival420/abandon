@@ -22,6 +22,13 @@ def _dedupe_assets(assets: list[Asset]) -> list[Asset]:
     return out
 
 
+def _under_domain(host: str, domain: str) -> bool:
+    """True if host is the domain itself or a subdomain of it."""
+    h = host.strip().lower().rstrip(".")
+    d = domain.strip().lower().rstrip(".")
+    return bool(d) and (h == d or h.endswith("." + d))
+
+
 class Runner:
     def __init__(self, modules: list, authorize: str | None = None, verbose: bool = False):
         self.modules = [m for m in modules if m.available()]
@@ -29,22 +36,28 @@ class Runner:
         self.verbose = verbose
 
     def _in_scope(self, asset: Asset) -> bool:
-        """Active modules may only touch assets inside the authorised scope."""
+        """Active modules may only touch a host equal to, or a subdomain of, the scope.
+
+        Scope is matched on the asset's actual host — never on the recon domain, which
+        is shared by every asset and would authorise the whole set at once.
+        """
         if not self.authorize:
             return False
-        scope = self.authorize.lower().lstrip("*.")
-        return asset.host.lower() == scope or asset.host.lower().endswith("." + scope) \
-            or asset.domain.lower() == scope
+        scope = self.authorize.strip().lower().lstrip("*.").rstrip(".")
+        host = asset.host.strip().lower().rstrip(".")
+        return bool(scope) and (host == scope or host.endswith("." + scope))
 
     def recon(self, domain: str) -> Report:
         assets = [Asset(domain=domain)]
         ctx: dict = {"findings": [], "store": {}, "authorize": self.authorize}
 
-        # 1) enumerate (passive only — discovery never needs authorization)
+        # 1) enumerate (passive only — discovery never needs authorization).
+        # Keep only assets genuinely under the recon domain: an enumerator (e.g. a
+        # Shodan vhost search) must never inject off-domain hosts into scope.
         for m in self.modules:
             if isinstance(m, Enumerator) and m.passive:
                 assets.extend(m.enumerate(domain))
-        assets = _dedupe_assets(assets)
+        assets = [a for a in _dedupe_assets(assets) if _under_domain(a.host, domain)]
 
         # 2) passive analysis
         findings: list[Finding] = ctx["findings"]

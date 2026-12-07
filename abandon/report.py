@@ -2,10 +2,18 @@
 from __future__ import annotations
 
 import json
+import re
 
 from .models import sev_rank
 
 _ICON = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🔵", "info": "⚪"}
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _clean(s) -> str:
+    """Strip C0/C1 control bytes so server-controlled strings can't inject terminal
+    escape sequences into the operator's console."""
+    return _CTRL.sub("?", str(s))
 
 
 def _ranked(findings):
@@ -29,10 +37,10 @@ def to_text(report, color: bool = True) -> str:
         lines.append("  (no findings — nothing surfaced)")
     for f in ranked:
         icon = _ICON.get(f.severity, "⚪") if color else f"[{f.severity.upper()}]"
-        lines.append(f"{icon} {f.severity.upper():8} {f.lens:13} {f.asset}")
-        lines.append(f"    {f.title}")
+        lines.append(f"{icon} {f.severity.upper():8} {f.lens:13} {_clean(f.asset)}")
+        lines.append(f"    {_clean(f.title)}")
         if f.attacker_value:
-            lines.append(f"    ↳ {f.attacker_value}")
+            lines.append(f"    ↳ {_clean(f.attacker_value)}")
     return "\n".join(lines)
 
 
