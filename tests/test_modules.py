@@ -112,15 +112,24 @@ def test_cert_hostnames_mines_cn_and_san_in_domain():
 def test_shodan_emits_cert_hosts_and_dedupes():
     s = ShodanExposure()
     os.environ["SHODAN_API_KEY"] = "x"
-    # one match, two queries -> same hosts; must dedupe by host:port
+    # one match, two queries -> same hosts; must dedupe by host:port. The match's banner
+    # carries an LB persistence cookie for the IP it was scanned on.
     match = {"ip_str": "1.2.3.4", "port": 443, "hostnames": ["a.example.com"],
-             "data": "", "ssl": {"cert": {"subject": {"CN": "b.example.com"}}}}
+             "data": "Set-Cookie: NSC_wxyz=0a0b0c0d",
+             "ssl": {"cert": {"subject": {"CN": "b.example.com"}}}}
     s._search = lambda key, q: [match]
     try:
-        hosts = {a.host for a in s.enumerate("example.com")}
+        by_host = {a.host: a for a in s.enumerate("example.com")}
     finally:
         del os.environ["SHODAN_API_KEY"]
-    assert hosts == {"a.example.com", "b.example.com"}   # PTR host + cert-CN host, no dup
+    assert set(by_host) == {"a.example.com", "b.example.com"}   # PTR host + cert-CN host, no dup
+    # evidence-spoofing guard: the scanned IP's cookie/LB tags attach ONLY to the resolved
+    # host, never to the cert-mined host (which merely appeared in a SAN/CN).
+    assert "set_cookie" in by_host["a.example.com"].tags
+    assert by_host["a.example.com"].tags.get("lb") == "netscaler"
+    assert "set_cookie" not in by_host["b.example.com"].tags
+    assert "lb" not in by_host["b.example.com"].tags
+    assert by_host["b.example.com"].tags.get("provenance") == "shodan-cert"
 
 
 def test_shodan_key_from_env():

@@ -117,14 +117,28 @@ class ShodanExposure(Enumerator):
             return []
         assets: list[Asset] = []
         seen: set = set()
+
+        def _add(a: Asset) -> None:
+            if a.key not in seen:
+                seen.add(a.key)
+                assets.append(a)
+
         for tmpl in self._QUERIES:
             for m in self._search(key, tmpl.format(d=domain)):
-                # One match can name several hosts (PTR + cert CN + SANs); emit each
-                # distinct in-domain host, carrying this match's banner evidence.
-                hosts = list(m.get("hostnames") or []) + _cert_hostnames(m, domain)
-                for host in (hosts or [domain]):
-                    a = self._asset_from_match(m, domain, host)
-                    if a.key not in seen:
-                        seen.add(a.key)
-                        assets.append(a)
+                # Banner evidence (Server / LB cookie / vendor) belongs to the service
+                # actually scanned on this IP, i.e. the names that RESOLVE to it
+                # (`hostnames`). Only those carry the match's tags.
+                resolved = list(m.get("hostnames") or [])
+                for host in resolved:
+                    _add(self._asset_from_match(m, domain, host))
+                # Cert CN/SANs merely prove a cert naming the domain was seen on this IP;
+                # on a wildcard/multi-SAN cert most of those hosts do NOT run here. Emit
+                # them for inventory coverage, but WITHOUT this service's banner — else a
+                # cookie/Server from one VIP would be misattributed, fabricating findings.
+                # A later live probe attaches their real evidence.
+                for host in _cert_hostnames(m, domain):
+                    if host not in resolved:
+                        a = Asset(domain=domain, host=host)
+                        a.tags["provenance"] = "shodan-cert"   # evidence unverified for this host
+                        _add(a)
         return assets
