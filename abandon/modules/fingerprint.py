@@ -30,6 +30,33 @@ def detect_lb(server: str, via: str, location: str, set_cookie: str) -> str | No
     return None
 
 
+# name -> (vulners product, vendor) for better CVE matching
+_SW_MAP = {
+    "nginx": ("nginx", "nginx"),
+    "apache": ("http_server", "apache"),
+    "microsoft-iis": ("internet_information_services", "microsoft"),
+    "iis": ("internet_information_services", "microsoft"),
+    "openresty": ("openresty", "openresty"),
+    "lighttpd": ("lighttpd", "lighttpd"),
+    "php": ("php", "php"),
+    "openssl": ("openssl", "openssl"),
+}
+_VER_RE = re.compile(r"([A-Za-z][A-Za-z0-9_+.-]*)/(\d+(?:\.\d+)+)")
+
+
+def parse_software(*banners) -> list:
+    """Extract {product, version, vendor} tuples from Server / X-Powered-By style banners."""
+    out, seen = [], set()
+    for b in banners:
+        for name, ver in _VER_RE.findall(b or ""):
+            prod, vend = _SW_MAP.get(name.lower(), (name.lower(), name.lower()))
+            tup = (prod, ver, vend)
+            if tup not in seen:
+                seen.add(tup)
+                out.append({"product": prod, "version": ver, "vendor": vend})
+    return out
+
+
 class LbFingerprint(Analyzer):
     name = "lbdetect"
     lens = "stack"
@@ -41,16 +68,32 @@ class LbFingerprint(Analyzer):
         if status is None:
             return []
         server = headers.get("Server") or ""
+        powered = headers.get("X-Powered-By") or ""
         if server:
             asset.tags.setdefault("server", server)
+
+        out: list[Finding] = []
+        # version fingerprint -> software tag (feeds the CVE lens) + a stack finding each
+        software = parse_software(server, powered)
+        if software:
+            asset.tags.setdefault("software", software)
+            for sw in software:
+                out.append(Finding(
+                    asset=asset.host, lens="stack", severity="info",
+                    title=f"Stack: {sw['product']} {sw['version']}",
+                    module="lbdetect", passive=False,
+                    evidence={"product": sw["product"], "version": sw["version"],
+                              "vendor": sw["vendor"]}))
+
         vendor = detect_lb(server, headers.get("Via") or "",
                            headers.get("Location") or "", " ".join(cookies))
-        if not vendor:
-            return []
-        asset.tags["lb"] = vendor          # the signal the active topology lens keys on
-        return [Finding(asset=asset.host, lens="stack", severity="info",
-                        title=f"Load balancer / edge: {vendor}",
-                        attacker_value=f"{vendor} edge — candidate for an internal-backend "
-                                       "cookie leak (decrumb will probe it).",
-                        module="lbdetect", passive=True,
-                        evidence={"product": vendor, "server": server})]
+        if vendor:
+            asset.tags["lb"] = vendor      # the signal the active topology lens keys on
+            out.append(Finding(
+                asset=asset.host, lens="stack", severity="info",
+                title=f"Load balancer / edge: {vendor}",
+                attacker_value=f"{vendor} edge — candidate for an internal-backend "
+                               "cookie leak (decrumb will probe it).",
+                module="lbdetect", passive=False,
+                evidence={"product": vendor, "server": server}))
+        return out

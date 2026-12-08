@@ -78,9 +78,9 @@ Example (passive):
 |---|---|---|---|
 | exposure | `shodan` | enumerator (passive) | key via `config`/env/file |
 | exposure | `subfinder` | enumerator (passive) | `subfinder` on PATH |
-| stack | `lbdetect` | analyzer (passive) | 1 GET → tags NetScaler/F5/A10 edges |
-| stack | `stack` | analyzer (passive) | Server header from exposure |
-| cve | `cve` | analyzer (passive) | `VULNERS_API_KEY` + version |
+| stack | `lbdetect` | analyzer (**active**) | 1 GET → LB vendor **+ product/version** |
+| stack | `stack` | analyzer (passive) | raw Server header from exposure |
+| cve | `cve` | analyzer (passive) | Vulners: version → **KEV/critical CVEs** (needs key) |
 | **topology-leak** | `topology-decode` | analyzer (passive) | **decrumb** (decode captured cookie) |
 | **topology-leak** | `topology-probe` | analyzer (**active**) | **decrumb** `--auto` (gated) |
 | **auth-posture** | `authposture` | analyzer (passive) | **silentsaml** `discover` |

@@ -90,30 +90,24 @@ class Runner:
                 kept.append(a)
         assets = kept
 
-        # 2) passive analysis
+        # 2) analyse — ONE ordered pass, so a later module sees tags an earlier one set
+        #    (e.g. `cve` reads the `software` tag written by lbdetect/exposure). Active
+        #    modules (those that contact the host) run only under --authorize and in-scope.
         findings: list[Finding] = ctx["findings"]
         for m in self.modules:
-            if not isinstance(m, Analyzer) or not m.passive:
+            if not isinstance(m, Analyzer):
+                continue
+            active = not m.passive
+            if active and not self.authorize:
                 continue
             targets = [Asset(domain=domain)] if m.scope == "domain" else assets
-            for a in (targets if m.scope == "asset" else targets[:1]):
+            for a in targets:
+                if active and not self._in_scope(a):
+                    continue
                 if m.requirements_met(a):
+                    if active:
+                        pace()                      # rate-limit active probing
                     findings.extend(m.run(a, ctx))
 
-        # 3) correlate (the differentiator)
         findings.extend(correlate(findings, assets))
-
-        # 4) active analysis — only inside the authorised scope
-        if self.authorize:
-            for m in self.modules:
-                if not isinstance(m, Analyzer) or m.passive:
-                    continue
-                for a in assets:
-                    if self._in_scope(a) and m.requirements_met(a):
-                        pace()                      # rate-limit active probing
-                        findings.extend(m.run(a, ctx))
-            # recompute correlation over the full set (don't duplicate the passive pass)
-            findings[:] = [f for f in findings if f.lens != "correlation"]
-            findings.extend(correlate(findings, assets))
-
         return Report(domain, assets, findings)

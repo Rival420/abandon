@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abandon.models import Asset  # noqa: E402
 from abandon.modules.exposure import _lb_vendor, load_shodan_key  # noqa: E402
-from abandon.modules.fingerprint import LbFingerprint, detect_lb  # noqa: E402
+from abandon.modules.cve import VulnersCve, _parse, _severity  # noqa: E402
+from abandon.modules.fingerprint import LbFingerprint, detect_lb, parse_software  # noqa: E402
 from abandon.modules.topology import TopologyProbe  # noqa: E402
 
 
@@ -37,6 +38,43 @@ def test_topology_probe_only_targets_lb_hosts():
 def test_lbfingerprint_is_active():
     # a live GET must be gated by --authorize, not run in the default passive pass
     assert LbFingerprint().passive is False
+
+
+def test_parse_software():
+    sw = parse_software("Microsoft-IIS/10.0", "ASP.NET")
+    assert {"product": "internet_information_services", "version": "10.0",
+            "vendor": "microsoft"} in sw
+    assert parse_software("nginx/1.18.0")[0]["product"] == "nginx"
+    assert parse_software("cloudflare") == []          # no version -> nothing
+
+
+def test_cve_parse_and_severity():
+    canned = {"result": [{"fixed_version": "1.30.7", "vulnerabilities": [
+        {"cvelist": ["CVE-2023-44487"], "title": "Rapid Reset",
+         "cvss3": {"cvssV31": {"baseScore": 7.5}}, "epss": [{"epss": 0.99999}],
+         "exploitation": {"wildExploited": True}}]}]}
+    v = _parse(canned)[0]
+    assert v["cve"] == "CVE-2023-44487" and v["kev"] is True and v["cvss"] == 7.5
+    assert _severity(7.5, True) == "critical"          # KEV always critical
+    assert _severity(7.5, False) == "high" and _severity(4.0, False) == "medium"
+
+
+def test_cve_prioritizes_and_summarizes():
+    c = VulnersCve()
+    os.environ["VULNERS_API_KEY"] = "x"
+    c._audit = lambda sw, key: [
+        {"cve": "CVE-A", "title": "kev", "cvss": 5.0, "epss": 0.9, "kev": True, "fixed": "9"},
+        {"cve": "CVE-B", "title": "hi", "cvss": 8.0, "epss": 0.1, "kev": False, "fixed": None},
+        {"cve": "CVE-C", "title": "lo", "cvss": 3.0, "epss": 0.0, "kev": False, "fixed": None}]
+    a = Asset(domain="x.com")
+    a.tags["software"] = [{"product": "nginx", "version": "1.18.0", "vendor": "nginx"}]
+    try:
+        fs = c.run(a, {})
+    finally:
+        del os.environ["VULNERS_API_KEY"]
+    sev = {f.evidence.get("cve"): f.severity for f in fs if f.evidence.get("cve")}
+    assert sev["CVE-A"] == "critical" and sev["CVE-B"] == "high" and "CVE-C" not in sev
+    assert any("+1 more lower-priority" in f.title for f in fs)
 
 
 def test_shodan_key_from_env():
