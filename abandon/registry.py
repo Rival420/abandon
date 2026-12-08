@@ -4,6 +4,7 @@ from __future__ import annotations
 
 def default_modules() -> list:
     from .modules.authposture import AuthPosture
+    from .modules.crtsh import CrtShSubdomains
     from .modules.cve import VulnersCve
     from .modules.exposure import ShodanExposure
     from .modules.fingerprint import LbFingerprint
@@ -12,7 +13,7 @@ def default_modules() -> list:
     from .modules.topology import TopologyDecode, TopologyProbe
 
     return [
-        Subfinder(), ShodanExposure(),        # enumerators (passive)
+        Subfinder(), CrtShSubdomains(), ShodanExposure(),   # enumerators (passive)
         LbFingerprint(), Stack(), VulnersCve(),  # baseline analyzers (passive)
         AuthPosture(),                         # USP — auth posture (passive)
         TopologyDecode(),                      # USP — topology leak (passive)

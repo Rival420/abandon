@@ -52,38 +52,79 @@ def load_shodan_key() -> str:
         return ""
 
 
+def _cert_hostnames(m: dict, domain: str) -> list[str]:
+    """Mine hostnames from a match's TLS cert — subject CN + Subject Alternative Names —
+    keeping only those under the target domain. Catches hosts Shodan has no PTR/hostname
+    for: the cert itself names the service even when DNS doesn't."""
+    cert = ((m.get("ssl") or {}).get("cert") or {})
+    cands: list[str] = []
+    cn = ((cert.get("subject") or {}).get("CN") or "")
+    if cn:
+        cands.append(cn)
+    # SANs live under extensions[].data as "DNS:a, DNS:b" on the subjectAltName ext
+    for ext in (cert.get("extensions") or []):
+        if (ext.get("name") or "").lower() == "subjectaltname":
+            cands += re.findall(r"DNS:([^,\s]+)", ext.get("data", "") or "")
+    out = []
+    d = domain.lower().rstrip(".")
+    for c in cands:
+        h = c.strip().lower().rstrip(".").lstrip("*.")
+        if h and (h == d or h.endswith("." + d)):
+            out.append(h)
+    return out
+
+
 class ShodanExposure(Enumerator):
     name = "shodan"
     lens = "exposure"
     passive = True
 
+    # Two complementary queries: hostname: finds hosts Shodan resolved to the domain;
+    # ssl.cert.subject.cn: finds hosts *presenting a cert* for the domain even on bare
+    # IPs with no PTR — the forgotten/shadow infra that DNS enumeration misses.
+    _QUERIES = ("hostname:{d}", "ssl.cert.subject.cn:{d}")
+    _MAX_PAGES = 1            # 100 results/query; bound the request budget
+
     def available(self) -> bool:
         return bool(load_shodan_key())
+
+    def _search(self, key: str, query: str) -> list:
+        q = urllib.parse.quote(query)
+        url = f"https://api.shodan.io/shodan/host/search?key={key}&query={q}"
+        try:
+            with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310
+                return json.load(resp).get("matches", [])
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _asset_from_match(self, m: dict, domain: str, host: str) -> Asset:
+        a = Asset(domain=domain, host=host, ip=m.get("ip_str", ""),
+                  port=m.get("port", 443))
+        ck = _first_lb_cookie(m.get("data", ""))
+        if ck:
+            a.tags["set_cookie"] = ck
+        server = (m.get("http") or {}).get("server") or m.get("product") or ""
+        if server:
+            a.tags["server"] = server
+        vendor = _lb_vendor(m.get("data", ""))
+        if vendor:
+            a.tags["lb"] = vendor
+        return a
 
     def enumerate(self, domain: str) -> list[Asset]:
         key = load_shodan_key()
         if not key:
             return []
-        q = urllib.parse.quote(f"hostname:{domain}")
-        url = f"https://api.shodan.io/shodan/host/search?key={key}&query={q}"
-        try:
-            with urllib.request.urlopen(url, timeout=30) as resp:  # noqa: S310
-                data = json.load(resp)
-        except Exception:  # noqa: BLE001
-            return []
-        assets = []
-        for m in data.get("matches", []):
-            host = (m.get("hostnames") or [domain])[0]
-            a = Asset(domain=domain, host=host, ip=m.get("ip_str", ""),
-                      port=m.get("port", 443))
-            ck = _first_lb_cookie(m.get("data", ""))
-            if ck:
-                a.tags["set_cookie"] = ck
-            server = (m.get("http") or {}).get("server") or m.get("product") or ""
-            if server:
-                a.tags["server"] = server
-            vendor = _lb_vendor(m.get("data", ""))
-            if vendor:
-                a.tags["lb"] = vendor
-            assets.append(a)
+        assets: list[Asset] = []
+        seen: set = set()
+        for tmpl in self._QUERIES:
+            for m in self._search(key, tmpl.format(d=domain)):
+                # One match can name several hosts (PTR + cert CN + SANs); emit each
+                # distinct in-domain host, carrying this match's banner evidence.
+                hosts = list(m.get("hostnames") or []) + _cert_hostnames(m, domain)
+                for host in (hosts or [domain]):
+                    a = self._asset_from_match(m, domain, host)
+                    if a.key not in seen:
+                        seen.add(a.key)
+                        assets.append(a)
         return assets

@@ -4,7 +4,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abandon.models import Asset  # noqa: E402
-from abandon.modules.exposure import _lb_vendor, load_shodan_key  # noqa: E402
+from abandon.modules.crtsh import _names_from_rows  # noqa: E402
+from abandon.modules.exposure import (  # noqa: E402
+    ShodanExposure, _cert_hostnames, _lb_vendor, load_shodan_key)
 from abandon.modules.cve import VulnersCve, _parse_vulns, _severity  # noqa: E402
 from abandon.modules.fingerprint import LbFingerprint, detect_lb, parse_software  # noqa: E402
 from abandon.modules.topology import TopologyProbe  # noqa: E402
@@ -87,6 +89,38 @@ def test_cve_prioritizes_and_summarizes():
 def test_parse_software_fanout_capped():
     banner = " ".join(f"prod{i}/1.{i}" for i in range(30))
     assert len(parse_software(banner)) <= 10          # attacker can't drive unbounded queries
+
+
+def test_crtsh_names_dewildcard_and_filter():
+    rows = [{"common_name": "*.example.com", "name_value": "a.example.com\nb.example.com"},
+            {"common_name": "c.example.com", "name_value": "admin@example.com"}]
+    names = _names_from_rows(rows)
+    assert names == {"example.com", "a.example.com", "b.example.com", "c.example.com"}
+    assert not any("@" in n for n in names)          # email rows dropped
+
+
+def test_cert_hostnames_mines_cn_and_san_in_domain():
+    m = {"ssl": {"cert": {
+        "subject": {"CN": "vpn.example.com"},
+        "extensions": [{"name": "subjectAltName",
+                        "data": "DNS:vpn.example.com, DNS:old.example.com, DNS:evil.com"}]}}}
+    hosts = _cert_hostnames(m, "example.com")
+    assert "vpn.example.com" in hosts and "old.example.com" in hosts
+    assert "evil.com" not in hosts                   # off-domain SAN excluded
+
+
+def test_shodan_emits_cert_hosts_and_dedupes():
+    s = ShodanExposure()
+    os.environ["SHODAN_API_KEY"] = "x"
+    # one match, two queries -> same hosts; must dedupe by host:port
+    match = {"ip_str": "1.2.3.4", "port": 443, "hostnames": ["a.example.com"],
+             "data": "", "ssl": {"cert": {"subject": {"CN": "b.example.com"}}}}
+    s._search = lambda key, q: [match]
+    try:
+        hosts = {a.host for a in s.enumerate("example.com")}
+    finally:
+        del os.environ["SHODAN_API_KEY"]
+    assert hosts == {"a.example.com", "b.example.com"}   # PTR host + cert-CN host, no dup
 
 
 def test_shodan_key_from_env():

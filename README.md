@@ -76,7 +76,8 @@ Example (passive):
 
 | Lens | Module | Kind | Backend |
 |---|---|---|---|
-| exposure | `shodan` | enumerator (passive) | key via `config`/env/file |
+| exposure | `shodan` | enumerator (passive) | key via `config`/env/file — `hostname:` **+ `ssl.cert.subject.cn:` + cert CN/SAN mining** |
+| exposure | `crtsh` | enumerator (passive) | Certificate Transparency (crt.sh) — **no key**, finds forgotten hosts DNS brute-force misses |
 | exposure | `subfinder` | enumerator (passive) | `subfinder` on PATH |
 | stack | `lbdetect` | analyzer (**active**) | 1 GET → LB vendor **+ product/version** |
 | stack | `stack` | analyzer (passive) | raw Server header from exposure |
