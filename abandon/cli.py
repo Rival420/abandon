@@ -13,21 +13,27 @@ from .report import to_json, to_markdown, to_text
 from .runner import Runner
 
 
+def _store_key(service: str, env_var: str) -> int:
+    """Store an API key 0600, read from $env_var or a hidden prompt — never from argv."""
+    key = (os.environ.get(env_var) or getpass.getpass(f"{service.title()} API key: ")).strip()
+    if not key:
+        print("[-] no key provided", file=sys.stderr)
+        return 2
+    path = os.path.expanduser(f"~/.config/abandon/{service}.key")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(key + "\n")
+    print(f"[+] {service} key stored at {path} (mode 0600) — never on a command line.")
+    return 0
+
+
 def cmd_config(a: argparse.Namespace) -> int:
     if a.set_shodan_key:
-        key = os.environ.get("SHODAN_API_KEY") or getpass.getpass("Shodan API key: ")
-        key = key.strip()
-        if not key:
-            print("[-] no key provided", file=sys.stderr)
-            return 2
-        path = os.path.expanduser("~/.config/abandon/shodan.key")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(key + "\n")
-        print(f"[+] Shodan key stored at {path} (mode 0600) — never on a command line.")
-        return 0
-    print("nothing to do; try: abandon config --set-shodan-key", file=sys.stderr)
+        return _store_key("shodan", "SHODAN_API_KEY")
+    if a.set_vulners_key:
+        return _store_key("vulners", "VULNERS_API_KEY")
+    print("nothing to do; try --set-shodan-key / --set-vulners-key", file=sys.stderr)
     return 2
 
 
@@ -92,9 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
     m = sub.add_parser("modules", help="list modules and backend availability")
     m.set_defaults(func=cmd_modules)
 
-    c = sub.add_parser("config", help="store settings (e.g. Shodan key) securely")
+    c = sub.add_parser("config", help="store API keys (Shodan/Vulners) securely")
     c.add_argument("--set-shodan-key", action="store_true",
-                   help="read a key from $SHODAN_API_KEY or a hidden prompt; store it 0600")
+                   help="read from $SHODAN_API_KEY or a hidden prompt; store 0600")
+    c.add_argument("--set-vulners-key", action="store_true",
+                   help="read from $VULNERS_API_KEY or a hidden prompt; store 0600")
     c.set_defaults(func=cmd_config)
     return p
 

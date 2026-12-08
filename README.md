@@ -92,11 +92,21 @@ Example (passive):
 --authorize <domain>` autonomously finds load-balancer internal-backend leaks with no manual
 targeting. (decrumb is gated to LB hosts, so it never hammers unrelated subdomains.)
 
-## Secure Shodan key
+## Secure API keys (Shodan, Vulners)
 
-Never put the key on a command line. `abandon config --set-shodan-key` reads it from
-`$SHODAN_API_KEY` or a hidden prompt and writes `~/.config/abandon/shodan.key` (mode `0600`);
-the exposure lens loads it from there (or `$SHODAN_API_KEY`, or `$ABANDON_SHODAN_KEY_FILE`).
+Never put a key on a command line. `abandon config --set-shodan-key` / `--set-vulners-key` read
+from the matching env var or a hidden prompt and write `~/.config/abandon/<svc>.key` (mode `0600`);
+the lenses load from there, or `$SHODAN_API_KEY` / `$VULNERS_API_KEY`, or
+`$ABANDON_SHODAN_KEY_FILE` / `$ABANDON_VULNERS_KEY_FILE`.
+
+**In a container**, pass keys through *by name* (value stays out of the command / shell history):
+```bash
+read -rs SHODAN_API_KEY; read -rs VULNERS_API_KEY; export SHODAN_API_KEY VULNERS_API_KEY
+docker exec -e SHODAN_API_KEY -e VULNERS_API_KEY -w /opt/abandon ctr \
+  python3 -m abandon.cli recon example.com --authorize example.com
+# or persist them 0600 inside the container, once:
+docker exec -i -e VULNERS_API_KEY ctr python3 -m abandon.cli config --set-vulners-key
+```
 
 ## Reports & politeness
 

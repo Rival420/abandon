@@ -95,3 +95,12 @@ def test_shodan_key_from_env():
         assert load_shodan_key() == "ZZZ123"
     finally:
         del os.environ["SHODAN_API_KEY"]
+
+
+def test_vulners_key_from_env():
+    from abandon.modules.cve import load_vulners_key
+    os.environ["VULNERS_API_KEY"] = "VK123"
+    try:
+        assert load_vulners_key() == "VK123"
+    finally:
+        del os.environ["VULNERS_API_KEY"]

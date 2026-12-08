@@ -17,6 +17,23 @@ _MAX_PER_SW = 6       # cap emitted CVEs per software item (ranked: KEV, then EP
 _MAX_SOFTWARE = 10    # cap software items queried per asset (attacker-controlled banners)
 
 
+def load_vulners_key() -> str:
+    """Resolve the Vulners key securely, never from a command line:
+      1. $VULNERS_API_KEY
+      2. $ABANDON_VULNERS_KEY_FILE, else ~/.config/abandon/vulners.key (mode 0600)
+    """
+    k = os.environ.get("VULNERS_API_KEY")
+    if k:
+        return k.strip()
+    path = os.environ.get("ABANDON_VULNERS_KEY_FILE") or \
+        os.path.expanduser("~/.config/abandon/vulners.key")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def _severity(cvss: float, kev: bool) -> str:
     if kev or cvss >= 9.0:
         return "critical"
@@ -50,7 +67,7 @@ class VulnersCve(Analyzer):
     requires = ("software",)
 
     def available(self) -> bool:
-        return bool(os.environ.get("VULNERS_API_KEY"))
+        return bool(load_vulners_key())
 
     def _audit_batch(self, software: list, key: str) -> list:
         """ONE request for all of an asset's software (API accepts a list) -> result[]."""
@@ -70,7 +87,7 @@ class VulnersCve(Analyzer):
             return []
 
     def run(self, asset: Asset, ctx: dict) -> list[Finding]:
-        key = os.environ.get("VULNERS_API_KEY")
+        key = load_vulners_key()
         software = asset.tags.get("software", [])[:_MAX_SOFTWARE]   # cap request fan-in
         if not key or not software:
             return []
