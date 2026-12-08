@@ -37,7 +37,9 @@ two things:
    susceptibility).
 2. **The correlation layer** — a scanner lists; `abandon` *reasons* across lenses on the same
    asset: *"F5 on `vpn.corp` leaks internal `10.1.1.5:443` + the tenant is federated with an active
-   WS‑Trust endpoint → one credential + one pivot target."*
+   WS‑Trust endpoint → one credential + one pivot target."* It also names the exact doorway:
+   *"`portal.corp` exposes an ADFS login surface **and** the tenant has an active WS‑Trust
+   endpoint → spray here, bypass MFA."*
 
 ## Install
 
@@ -79,7 +81,7 @@ Example (passive):
 | exposure | `shodan` | enumerator (passive) | key via `config`/env/file — `hostname:` **+ `ssl.cert.subject.cn:` + cert CN/SAN mining** |
 | exposure | `crtsh` | enumerator (passive) | Certificate Transparency (crt.sh) — **no key**, finds forgotten hosts DNS brute-force misses |
 | exposure | `subfinder` | enumerator (passive) | `subfinder` on PATH |
-| stack | `lbdetect` | analyzer (**active**) | 1 GET → LB vendor **+ product/version** |
+| stack / auth | `lbdetect` | analyzer (**active**) | 1 GET → LB vendor + product/version **+ interactive login/federation surface** (probes OIDC/OAuth/ADFS discovery in completeness mode) |
 | stack | `stack` | analyzer (passive) | raw Server header from exposure |
 | cve | `cve` | analyzer (passive) | Vulners: version → **KEV/critical CVEs** (needs key) |
 | **topology-leak** | `topology-decode` | analyzer (passive) | **decrumb** (decode captured cookie) |

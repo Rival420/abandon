@@ -51,5 +51,24 @@ def correlate(findings: list[Finding], assets) -> list[Finding]:
                       "exposed_assets": exposed},
             module="correlate", passive=True))
 
+    # Rule 3: an interactive login surface on a specific host + a vulnerable federation
+    # posture -> that host is a concrete credential-spray/phishing landing that bypasses
+    # MFA. Rule 2 states the tenant-wide path; this names the exact doorway to spray.
+    if auth:
+        logins = [f for f in findings
+                  if f.lens == "auth-posture" and f.evidence.get("login_surface")]
+        for lf in logins:
+            idp = lf.evidence.get("idp", "login")
+            out.append(Finding(
+                asset=lf.asset, lens="correlation", severity="high",
+                title=f"Credential-spray landing into MFA-bypassable tenant ({idp})",
+                attacker_value=(f"{lf.asset} exposes an interactive {idp} surface; the tenant's "
+                                "active WS-Trust endpoint means a single sprayed/phished "
+                                "credential here mints Entra tokens with no MFA."),
+                evidence={"idp": idp, "endpoints": lf.evidence.get("endpoints"),
+                          "ws_trust_endpoint": auth.evidence.get("active_endpoint"),
+                          "from": [lf.module, auth.module]},
+                module="correlate", passive=lf.passive))
+
     out.sort(key=lambda f: sev_rank(f.severity), reverse=True)
     return out

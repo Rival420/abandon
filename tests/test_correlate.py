@@ -34,6 +34,30 @@ def test_auth_bypass_correlates_critical():
     assert crit and "WS-Trust" in crit[0].title
 
 
+def test_login_surface_plus_bypass_correlates():
+    findings = [
+        Finding(asset="example.com", lens="auth-posture", severity="high", title="bypass",
+                module="silentsaml", evidence={"vulnerable": True, "idp": "Okta",
+                                               "active_endpoint": "https://sts/.../wsfed"}),
+        Finding(asset="portal.example.com", lens="auth-posture", severity="low",
+                title="auth surface", module="lbdetect",
+                evidence={"login_surface": True, "idp": "adfs",
+                          "endpoints": ["https://portal.example.com/adfs/ls/"]}),
+    ]
+    corr = correlate(findings, [])
+    landing = [c for c in corr if c.lens == "correlation" and c.asset == "portal.example.com"]
+    assert landing and landing[0].severity == "high"
+    assert "spray" in landing[0].title.lower() or "landing" in landing[0].title.lower()
+
+
+def test_login_surface_without_bypass_is_quiet():
+    # a login surface alone must NOT produce a spray-landing correlation
+    findings = [Finding(asset="portal.example.com", lens="auth-posture", severity="low",
+                        title="auth surface", module="lbdetect",
+                        evidence={"login_surface": True, "idp": "adfs"})]
+    assert not [c for c in correlate(findings, []) if "spray" in c.title.lower()]
+
+
 def test_no_spurious_correlation():
     findings = [Finding(asset="a", lens="stack", severity="info", title="x")]
     assert correlate(findings, []) == []

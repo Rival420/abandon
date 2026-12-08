@@ -8,7 +8,9 @@ from abandon.modules.crtsh import _names_from_rows  # noqa: E402
 from abandon.modules.exposure import (  # noqa: E402
     ShodanExposure, _cert_hostnames, _lb_vendor, load_shodan_key)
 from abandon.modules.cve import VulnersCve, _parse_vulns, _severity  # noqa: E402
-from abandon.modules.fingerprint import LbFingerprint, detect_lb, parse_software  # noqa: E402
+from abandon.modules import fingerprint as fp  # noqa: E402
+from abandon.modules.fingerprint import (  # noqa: E402
+    LbFingerprint, detect_lb, detect_login, parse_software)
 from abandon.modules.topology import TopologyProbe  # noqa: E402
 
 
@@ -40,6 +42,85 @@ def test_topology_probe_only_targets_lb_hosts():
 def test_lbfingerprint_is_active():
     # a live GET must be gated by --authorize, not run in the default passive pass
     assert LbFingerprint().passive is False
+
+
+def test_detect_login_signatures():
+    assert detect_login("https://login.microsoftonline.com/common/oauth2") == "entra"
+    assert detect_login("", "Negotiate, Basic") == ""          # auth challenge, no IdP sig
+    assert detect_login("https://x/adfs/ls/?wa=wsignin1.0") == "adfs"
+    assert detect_login("nothing here") == ""
+
+
+def test_login_surface_probes_and_tags():
+    # root GET redirects to Entra; a well-known endpoint discloses an OIDC issuer.
+    lb = LbFingerprint()
+
+    class H(dict):
+        def get_all(self, k): return []
+    root_headers = H({"Location": "https://login.microsoftonline.com/t/oauth2/authorize"})
+
+    def fake_body(url, timeout=8):
+        if url.endswith("/.well-known/openid-configuration"):
+            return 200, H(), ('{"issuer":"https://login.microsoftonline.com/TENANT/v2.0",'
+                              '"authorization_endpoint":"https://login.microsoftonline.com/..."}')
+        return None, H(), ""
+
+    orig_probe, orig_body = fp.http_probe, fp.http_body
+    fp.http_probe = lambda url, timeout=8: (302, [], root_headers)
+    fp.http_body = fake_body
+    try:
+        a = Asset(domain="example.com", host="portal.example.com")
+        fs = lb.run(a, {})
+    finally:
+        fp.http_probe, fp.http_body = orig_probe, orig_body
+    assert a.tags.get("live") == "true"
+    assert "entra" in a.tags.get("login", "")
+    surf = [f for f in fs if f.evidence.get("login_surface")]
+    assert surf and any(f.evidence.get("idp") == "entra" for f in surf)
+
+
+def test_login_surface_no_false_positive_on_catchall():
+    # a SPA/catch-all that returns 200 with a benign body for EVERY path (incl. the auth
+    # paths we probe) must NOT be flagged — the signal keys off the response, not our URL.
+    lb = LbFingerprint()
+
+    class H(dict):
+        def get_all(self, k): return []
+
+    orig_probe, orig_body = fp.http_probe, fp.http_body
+    fp.http_probe = lambda url, timeout=8: (200, [], H({"Server": "nginx"}))
+    fp.http_body = lambda url, timeout=8: (200, H(), "<!doctype html><title>App</title>")
+    try:
+        a = Asset(domain="example.com", host="spa.example.com")
+        fs = lb.run(a, {})
+    finally:
+        fp.http_probe, fp.http_body = orig_probe, orig_body
+    assert "login" not in a.tags
+    assert not [f for f in fs if f.evidence.get("login_surface")]
+
+
+def test_login_surface_ignores_self_redirect_echo():
+    # probing /oauth2/authorize -> server 301s to normalise the SAME-host path; the
+    # Location echoes "/oauth2/authorize" but points to no foreign IdP -> must NOT flag.
+    lb = LbFingerprint()
+
+    class H(dict):
+        def get_all(self, k): return []
+
+    def body(url, timeout=8):
+        loc = url.rstrip("?wa=wsignin1.0") + "/"          # self-redirect, same host
+        return 301, H({"Location": loc}), ""
+
+    orig_probe, orig_body = fp.http_probe, fp.http_body
+    fp.http_probe = lambda url, timeout=8: (200, [], H({"Server": "nginx"}))
+    fp.http_body = body
+    try:
+        a = Asset(domain="example.com", host="app.example.com")
+        fs = lb.run(a, {})
+    finally:
+        fp.http_probe, fp.http_body = orig_probe, orig_body
+    assert "login" not in a.tags
+    assert not [f for f in fs if f.evidence.get("login_surface")]
 
 
 def test_parse_software():

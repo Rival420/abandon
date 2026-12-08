@@ -67,17 +67,23 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_probe(url: str, timeout: int = 8):
-    """Single lenient-TLS GET that does NOT follow redirects. Returns
-    (status, set_cookie_list, headers) or (None, [], {})."""
-    pace()
+def _opener():
+    """A no-redirect, lenient-TLS opener honouring the run-wide proxy. Shared by the
+    probing helpers so they all refuse to chase a target's 302 into an unvalidated host."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     handlers = [urllib.request.HTTPSHandler(context=ctx), _NoRedirect()]
     if _PROXY:
         handlers.append(urllib.request.ProxyHandler({"http": _PROXY, "https": _PROXY}))
-    opener = urllib.request.build_opener(*handlers)
+    return urllib.request.build_opener(*handlers)
+
+
+def http_probe(url: str, timeout: int = 8):
+    """Single lenient-TLS GET that does NOT follow redirects. Returns
+    (status, set_cookie_list, headers) or (None, [], {})."""
+    pace()
+    opener = _opener()
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
     try:
         with opener.open(req, timeout=timeout) as r:  # noqa: S310
@@ -86,6 +92,23 @@ def http_probe(url: str, timeout: int = 8):
         return e.code, (e.headers.get_all("Set-Cookie") or []), e.headers
     except Exception:  # noqa: BLE001
         return None, [], {}
+
+
+def http_body(url: str, timeout: int = 8, max_bytes: int = 65536):
+    """Like http_probe but also returns a bounded UTF-8 body. Returns
+    (status, headers, text) or (None, {}, ''). Body is capped so a hostile endpoint
+    can't stream us an unbounded response."""
+    pace()
+    opener = _opener()
+    req = urllib.request.Request(url, headers={"User-Agent": _UA})
+    try:
+        with opener.open(req, timeout=timeout) as r:  # noqa: S310
+            return r.status, r.headers, r.read(max_bytes).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, (e.read(max_bytes).decode("utf-8", "replace")
+                                   if hasattr(e, "read") else "")
+    except Exception:  # noqa: BLE001
+        return None, {}, ""
 
 
 def resolve_tool(name: str) -> list[str] | None:
