@@ -42,18 +42,24 @@ _SW_MAP = {
     "openssl": ("openssl", "openssl"),
 }
 _VER_RE = re.compile(r"([A-Za-z][A-Za-z0-9_+.-]*)/(\d+(?:\.\d+)+)")
+_MAX_SOFTWARE = 10          # cap attacker-controlled banner -> software fan-out
 
 
 def parse_software(*banners) -> list:
-    """Extract {product, version, vendor} tuples from Server / X-Powered-By style banners."""
+    """Extract {product, version, vendor} tuples from Server / X-Powered-By style banners.
+    Capped (count + token length) since banners are attacker-controlled."""
     out, seen = [], set()
     for b in banners:
         for name, ver in _VER_RE.findall(b or ""):
+            if len(name) > 40 or len(ver) > 20:
+                continue
             prod, vend = _SW_MAP.get(name.lower(), (name.lower(), name.lower()))
             tup = (prod, ver, vend)
             if tup not in seen:
                 seen.add(tup)
                 out.append({"product": prod, "version": ver, "vendor": vend})
+            if len(out) >= _MAX_SOFTWARE:
+                return out
     return out
 
 

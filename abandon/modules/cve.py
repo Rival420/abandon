@@ -13,7 +13,8 @@ import urllib.request
 from ..base import Analyzer
 from ..models import Asset, Finding
 
-_MAX_PER_SW = 6   # cap emitted CVEs per software item (ranked: KEV, then EPSS, then CVSS)
+_MAX_PER_SW = 6       # cap emitted CVEs per software item (ranked: KEV, then EPSS, then CVSS)
+_MAX_SOFTWARE = 10    # cap software items queried per asset (attacker-controlled banners)
 
 
 def _severity(cvss: float, kev: bool) -> str:
@@ -26,18 +27,18 @@ def _severity(cvss: float, kev: bool) -> str:
     return "low"
 
 
-def _parse(data) -> list:
+def _parse_vulns(res) -> list:
+    """Normalise one Vulners result entry's vulnerabilities list."""
+    fixed = res.get("fixed_version")
     vulns = []
-    for res in (data or {}).get("result", []):
-        fixed = res.get("fixed_version")
-        for v in res.get("vulnerabilities", []):
-            cve = (v.get("cvelist") or [v.get("id", "")])[0]
-            cvss = (((v.get("cvss3") or {}).get("cvssV31") or {}).get("baseScore")) or 0.0
-            epss_list = v.get("epss") or []
-            epss = epss_list[0].get("epss", 0.0) if epss_list else 0.0
-            kev = bool((v.get("exploitation") or {}).get("wildExploited"))
-            vulns.append({"cve": cve, "title": v.get("title", ""), "cvss": float(cvss),
-                          "epss": float(epss), "kev": kev, "fixed": fixed})
+    for v in res.get("vulnerabilities", []):
+        cve = (v.get("cvelist") or [v.get("id", "")])[0]
+        cvss = (((v.get("cvss3") or {}).get("cvssV31") or {}).get("baseScore")) or 0.0
+        epss_list = v.get("epss") or []
+        epss = epss_list[0].get("epss", 0.0) if epss_list else 0.0
+        kev = bool((v.get("exploitation") or {}).get("wildExploited"))
+        vulns.append({"cve": cve, "title": v.get("title", ""), "cvss": float(cvss),
+                      "epss": float(epss), "kev": kev, "fixed": fixed})
     return vulns
 
 
@@ -51,10 +52,11 @@ class VulnersCve(Analyzer):
     def available(self) -> bool:
         return bool(os.environ.get("VULNERS_API_KEY"))
 
-    def _audit(self, sw: dict, key: str) -> list:
+    def _audit_batch(self, software: list, key: str) -> list:
+        """ONE request for all of an asset's software (API accepts a list) -> result[]."""
         body = json.dumps({
-            "software": [{"product": sw["product"], "version": sw["version"],
-                          "vendor": sw["vendor"]}],
+            "software": [{"product": s["product"], "version": s["version"],
+                          "vendor": s["vendor"]} for s in software],
             "match": "partial",
             "fields": ["title", "cvelist", "cvss3", "epss", "exploitation"],
         }).encode()
@@ -63,34 +65,36 @@ class VulnersCve(Analyzer):
             data=body, headers={"Content-Type": "application/json", "X-Api-Key": key})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
-                return _parse(json.load(resp))
+                return (json.load(resp) or {}).get("result", [])
         except Exception:  # noqa: BLE001
             return []
 
     def run(self, asset: Asset, ctx: dict) -> list[Finding]:
         key = os.environ.get("VULNERS_API_KEY")
-        if not key:
+        software = asset.tags.get("software", [])[:_MAX_SOFTWARE]   # cap request fan-in
+        if not key or not software:
             return []
         out: list[Finding] = []
-        for sw in asset.tags.get("software", []):
-            ranked = sorted(self._audit(sw, key),
+        for res in self._audit_batch(software, key):               # single outbound request
+            sw = res.get("input", {})
+            prod, ver = sw.get("product", "?"), sw.get("version", "?")
+            ranked = sorted(_parse_vulns(res),
                             key=lambda v: (v["kev"], v["epss"], v["cvss"]), reverse=True)
             keep = [v for v in ranked if v["kev"] or v["cvss"] >= 7.0][:_MAX_PER_SW]
             for v in keep:
                 out.append(Finding(
                     asset=asset.host, lens="cve", severity=_severity(v["cvss"], v["kev"]),
-                    title=f"{sw['product']} {sw['version']}: {v['cve']}"
-                          + (f" — {v['title']}" if v["title"] else ""),
+                    title=f"{prod} {ver}: {v['cve']}" + (f" — {v['title']}" if v["title"] else ""),
                     attacker_value=(("Actively exploited (CISA KEV). " if v["kev"] else "")
                                     + f"CVSS {v['cvss']}, EPSS {v['epss']:.2f}"
                                     + (f"; fixed in {v['fixed']}." if v["fixed"] else ".")),
                     module="vulners", passive=True,
                     evidence={"cve": v["cve"], "cvss": v["cvss"], "epss": round(v["epss"], 4),
-                              "kev": v["kev"], "product": sw["product"], "version": sw["version"]}))
+                              "kev": v["kev"], "product": prod, "version": ver}))
             extra = len(ranked) - len(keep)
             if extra > 0:
                 out.append(Finding(
                     asset=asset.host, lens="cve", severity="info",
-                    title=f"{sw['product']} {sw['version']}: +{extra} more lower-priority CVEs",
+                    title=f"{prod} {ver}: +{extra} more lower-priority CVEs",
                     module="vulners", passive=True, evidence={"count": extra}))
         return out

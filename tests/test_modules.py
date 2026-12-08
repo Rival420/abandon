@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abandon.models import Asset  # noqa: E402
 from abandon.modules.exposure import _lb_vendor, load_shodan_key  # noqa: E402
-from abandon.modules.cve import VulnersCve, _parse, _severity  # noqa: E402
+from abandon.modules.cve import VulnersCve, _parse_vulns, _severity  # noqa: E402
 from abandon.modules.fingerprint import LbFingerprint, detect_lb, parse_software  # noqa: E402
 from abandon.modules.topology import TopologyProbe  # noqa: E402
 
@@ -49,23 +49,30 @@ def test_parse_software():
 
 
 def test_cve_parse_and_severity():
-    canned = {"result": [{"fixed_version": "1.30.7", "vulnerabilities": [
+    res = {"fixed_version": "1.30.7", "vulnerabilities": [
         {"cvelist": ["CVE-2023-44487"], "title": "Rapid Reset",
          "cvss3": {"cvssV31": {"baseScore": 7.5}}, "epss": [{"epss": 0.99999}],
-         "exploitation": {"wildExploited": True}}]}]}
-    v = _parse(canned)[0]
+         "exploitation": {"wildExploited": True}}]}
+    v = _parse_vulns(res)[0]
     assert v["cve"] == "CVE-2023-44487" and v["kev"] is True and v["cvss"] == 7.5
     assert _severity(7.5, True) == "critical"          # KEV always critical
     assert _severity(7.5, False) == "high" and _severity(4.0, False) == "medium"
 
 
+def _mk(cve, score, epss, kev):
+    return {"cvelist": [cve], "title": cve, "cvss3": {"cvssV31": {"baseScore": score}},
+            "epss": [{"epss": epss}], "exploitation": {"wildExploited": kev}}
+
+
 def test_cve_prioritizes_and_summarizes():
     c = VulnersCve()
     os.environ["VULNERS_API_KEY"] = "x"
-    c._audit = lambda sw, key: [
-        {"cve": "CVE-A", "title": "kev", "cvss": 5.0, "epss": 0.9, "kev": True, "fixed": "9"},
-        {"cve": "CVE-B", "title": "hi", "cvss": 8.0, "epss": 0.1, "kev": False, "fixed": None},
-        {"cve": "CVE-C", "title": "lo", "cvss": 3.0, "epss": 0.0, "kev": False, "fixed": None}]
+    # one batched result with input echoed back, vulners-shaped vulns
+    c._audit_batch = lambda software, key: [{
+        "input": {"product": "nginx", "version": "1.18.0", "vendor": "nginx"},
+        "fixed_version": "9",
+        "vulnerabilities": [_mk("CVE-A", 5.0, 0.9, True), _mk("CVE-B", 8.0, 0.1, False),
+                            _mk("CVE-C", 3.0, 0.0, False)]}]
     a = Asset(domain="x.com")
     a.tags["software"] = [{"product": "nginx", "version": "1.18.0", "vendor": "nginx"}]
     try:
@@ -75,6 +82,11 @@ def test_cve_prioritizes_and_summarizes():
     sev = {f.evidence.get("cve"): f.severity for f in fs if f.evidence.get("cve")}
     assert sev["CVE-A"] == "critical" and sev["CVE-B"] == "high" and "CVE-C" not in sev
     assert any("+1 more lower-priority" in f.title for f in fs)
+
+
+def test_parse_software_fanout_capped():
+    banner = " ".join(f"prod{i}/1.{i}" for i in range(30))
+    assert len(parse_software(banner)) <= 10          # attacker can't drive unbounded queries
 
 
 def test_shodan_key_from_env():
