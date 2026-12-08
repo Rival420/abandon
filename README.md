@@ -111,13 +111,15 @@ docker exec -i -e VULNERS_API_KEY ctr python3 -m abandon.cli config --set-vulner
 ## Reports & politeness
 
 ```bash
-abandon recon example.com --authorize example.com --format md --out report.md   # client deliverable
+abandon recon example.com --authorize example.com --format md   --out report.md    # client deliverable (Markdown)
+abandon recon example.com --authorize example.com --format html --out report.html  # styled, self-contained HTML
 abandon recon example.com --authorize example.com --rps 2 --jitter 0.5          # polite pacing
 abandon recon example.com --authorize example.com --proxy http://127.0.0.1:8080 # via Caido/Burp
 abandon recon example.com --user-agent "acme-pentest/1.0"
 ```
-- **`--format text|json|md`** + **`--out <file>`** — Markdown is a ranked, client-ready report
-  (severity summary, per-finding evidence + "why it matters", asset appendix).
+- **`--format text|json|md|html`** + **`--out <file>`** — Markdown and HTML are ranked,
+  client-ready reports (severity summary, per-finding evidence + "why it matters", asset
+  appendix); HTML is a self-contained, dark-themed single file you open in a browser or attach.
 - **`--rps` / `--jitter`** rate-limit active probing so you don't hammer client infra.
 - **`--proxy`** routes abandon's own requests **and** the subprocess tools (decrumb/silentsaml,
   via proxy env vars) — log the whole run through an intercept proxy.
@@ -147,7 +149,7 @@ independently versioned and publishable.
 
 - live stack/version fingerprint (httpx/nuclei) to light up the CVE lens
 - more correlation rules (exposed GlobalProtect/NetScaler + known‑CVE → prioritized edge)
-- HTML/markdown report export; per‑run diffing ("what newly surfaced")
+- per‑run diffing ("what newly surfaced")
 
 ## Development
 

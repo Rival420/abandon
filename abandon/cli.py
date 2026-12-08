@@ -9,7 +9,7 @@ import sys
 from . import __version__, util
 from .base import Enumerator
 from .registry import default_modules
-from .report import to_json, to_markdown, to_text
+from .report import to_html, to_json, to_markdown, to_text
 from .runner import Runner
 
 
@@ -46,6 +46,8 @@ def cmd_recon(a: argparse.Namespace) -> int:
         text = to_json(report)
     elif fmt == "md":
         text = to_markdown(report)
+    elif fmt == "html":
+        text = to_html(report)
     else:
         text = to_text(report, color=(not a.no_color and not a.out))
     if a.out:
@@ -81,8 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("domain")
     r.add_argument("--authorize", metavar="SCOPE",
                    help="permit ACTIVE modules against this domain/scope (live probing)")
-    r.add_argument("--format", choices=["text", "json", "md"], default="text",
-                   help="report format (text|json|md; default text)")
+    r.add_argument("--format", choices=["text", "json", "md", "html"], default="text",
+                   help="report format (text|json|md|html; default text)")
     r.add_argument("--out", help="write the report to a file instead of stdout")
     r.add_argument("--json", action="store_true", help="shorthand for --format json")
     r.add_argument("--no-color", action="store_true")
