@@ -98,6 +98,20 @@ Never put the key on a command line. `abandon config --set-shodan-key` reads it 
 `$SHODAN_API_KEY` or a hidden prompt and writes `~/.config/abandon/shodan.key` (mode `0600`);
 the exposure lens loads it from there (or `$SHODAN_API_KEY`, or `$ABANDON_SHODAN_KEY_FILE`).
 
+## Reports & politeness
+
+```bash
+abandon recon example.com --authorize example.com --format md --out report.md   # client deliverable
+abandon recon example.com --authorize example.com --rps 2 --jitter 0.5          # polite pacing
+abandon recon example.com --authorize example.com --proxy http://127.0.0.1:8080 # via Caido/Burp
+abandon recon example.com --user-agent "acme-pentest/1.0"
+```
+- **`--format text|json|md`** + **`--out <file>`** — Markdown is a ranked, client-ready report
+  (severity summary, per-finding evidence + "why it matters", asset appendix).
+- **`--rps` / `--jitter`** rate-limit active probing so you don't hammer client infra.
+- **`--proxy`** routes abandon's own requests **and** the subprocess tools (decrumb/silentsaml,
+  via proxy env vars) — log the whole run through an intercept proxy.
+
 ## Authorization model
 
 Baked into the runner, not left to each module:

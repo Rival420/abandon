@@ -6,10 +6,10 @@ import getpass
 import os
 import sys
 
-from . import __version__
+from . import __version__, util
 from .base import Enumerator
 from .registry import default_modules
-from .report import to_json, to_text
+from .report import to_json, to_markdown, to_text
 from .runner import Runner
 
 
@@ -32,9 +32,22 @@ def cmd_config(a: argparse.Namespace) -> int:
 
 
 def cmd_recon(a: argparse.Namespace) -> int:
+    util.configure(rps=a.rps, jitter=a.jitter, proxy=a.proxy, user_agent=a.user_agent)
     runner = Runner(default_modules(), authorize=a.authorize, verbose=a.verbose)
     report = runner.recon(a.domain)
-    print(to_json(report) if a.json else to_text(report, color=not a.no_color))
+    fmt = "json" if a.json else a.format
+    if fmt == "json":
+        text = to_json(report)
+    elif fmt == "md":
+        text = to_markdown(report)
+    else:
+        text = to_text(report, color=(not a.no_color and not a.out))
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        print(f"[+] report written to {a.out}", file=sys.stderr)
+    else:
+        print(text)
     return 0
 
 
@@ -62,8 +75,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("domain")
     r.add_argument("--authorize", metavar="SCOPE",
                    help="permit ACTIVE modules against this domain/scope (live probing)")
-    r.add_argument("--json", action="store_true", help="emit JSON")
+    r.add_argument("--format", choices=["text", "json", "md"], default="text",
+                   help="report format (text|json|md; default text)")
+    r.add_argument("--out", help="write the report to a file instead of stdout")
+    r.add_argument("--json", action="store_true", help="shorthand for --format json")
     r.add_argument("--no-color", action="store_true")
+    r.add_argument("--rps", type=float, default=0.0,
+                   help="max requests/sec for active probing (0 = unlimited)")
+    r.add_argument("--jitter", type=float, default=0.0,
+                   help="add a random 0..N seconds between requests")
+    r.add_argument("--proxy", help="route HTTP(S) through a proxy, e.g. http://127.0.0.1:8080")
+    r.add_argument("--user-agent", dest="user_agent", help="override the User-Agent")
     r.add_argument("--verbose", action="store_true")
     r.set_defaults(func=cmd_recon)
 
