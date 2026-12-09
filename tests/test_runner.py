@@ -150,6 +150,49 @@ def test_userinfo_host_is_filtered_and_never_connectable():
     assert all("evil.com" not in a.url for a in rep.assets)
 
 
+class DiscoveringProbe(Analyzer):
+    """An analyzer that, like the real probe, pushes hostnames it 'discovers' (e.g. from a
+    redirect) into ctx['discovered'] for the runner to re-ingest."""
+    name = "disco"
+    lens = "stack"
+    scope = "asset"
+    passive = True
+
+    def run(self, asset, ctx):
+        if asset.host == "example.com":                 # seed reveals more hosts, once
+            ctx.setdefault("discovered", []).extend(
+                ["app.example.com", "evil.com", "app.example.com"])  # in-domain, off-domain, dup
+        return [Finding(asset=asset.host, lens="stack", severity="info",
+                        title=f"seen {asset.host}", module="disco")]
+
+
+def test_fixpoint_absorbs_discovered_in_domain_host():
+    rep = Runner([DiscoveringProbe()]).recon("example.com")
+    hosts = {a.host for a in rep.assets}
+    assert "app.example.com" in hosts               # discovered during analysis, re-ingested
+    assert "evil.com" not in hosts                  # off-domain discovery dropped
+    assert "seen app.example.com" in {f.title for f in rep.findings}   # and actually analysed
+    assert sum(1 for a in rep.assets if a.host == "app.example.com") == 1   # deduped
+
+
+class FloodProbe(Analyzer):
+    name = "flood"
+    lens = "stack"
+    scope = "asset"
+    passive = True
+
+    def run(self, asset, ctx):
+        if asset.host == "example.com":
+            ctx.setdefault("discovered", []).extend(f"h{i}.example.com" for i in range(600))
+        return []
+
+
+def test_fixpoint_asset_cap_bounds_runaway_discovery():
+    from abandon.runner import _MAX_ASSETS
+    rep = Runner([FloodProbe()]).recon("example.com")
+    assert len(rep.assets) <= _MAX_ASSETS           # attacker-driven redirects can't inflate work
+
+
 def test_report_sanitizes_control_chars():
     from abandon.runner import Report
     f = Finding(asset="h", lens="stack", severity="info",

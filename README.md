@@ -138,12 +138,20 @@ Baked into the runner, not left to each module:
 
 ```
 domain
-  → enumerate   (subdomains, shodan)              passive
-  → analyze     (stack → cve, topology, authposture)  passive
+  → enumerate   (subdomains, crt.sh, shodan)            passive, once — widest net
+  → analyze ↻   (stack → cve, topology, auth, probe)    fixpoint: a host a probe discovers
+       ▲____________ absorb discovered hosts ___________│ (redirect → new in-domain host)
+                                                          re-enters; bounded by max rounds
+                                                          + a hard asset cap (attacker-safe)
   → correlate   (chain lenses → attack-path findings)   ← the moat
-  → analyze     (active probes)                   only with --authorize
-  → report      (ranked by attacker ROI)
+  → report      (ranked by attacker ROI + full inventory)
 ```
+Enumerate-before-analyze is the right ordering (you can't analyse an unknown asset), but it
+runs the *analysis* to a **fixpoint**: an asset discovered mid-analysis (e.g. a redirect to a
+new in-domain host) is folded back in and analysed too. Enumerators are **not** re-run per host
+(they already expand from the root domain); only analysis iterates. Active modules still run
+only under `--authorize` and in-scope, and absorbed hosts are scope-filtered + globally capped,
+so attacker-controlled redirects can neither escape scope nor inflate the work.
 Add a lens by subclassing `Enumerator` or `Analyzer` (`abandon/base.py`) and registering it in
 `abandon/registry.py`. Integration with external tools is **subprocess + JSON**, so each tool stays
 independently versioned and publishable.

@@ -10,10 +10,19 @@ landing is never missed. All active — gated by --authorize + in-scope.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from ..base import Analyzer
 from ..models import Asset, Finding
 from ..util import http_body, http_probe
+
+
+def _discover(ctx: dict, location: str) -> None:
+    """Queue a redirect target's hostname for the runner's fixpoint round. The runner
+    scope-filters and caps it, so pushing an off-domain/garbage Location here is harmless."""
+    host = urlsplit(location).hostname if location else None
+    if host:
+        ctx.setdefault("discovered", []).append(host)
 
 
 def detect_lb(server: str, via: str, location: str, set_cookie: str) -> str | None:
@@ -135,6 +144,7 @@ class LbFingerprint(Analyzer):
         if status is None:
             return []
         asset.tags.setdefault("live", "true")
+        _discover(ctx, headers.get("Location") or "")   # a redirect may reveal a new host
         server = headers.get("Server") or ""
         powered = headers.get("X-Powered-By") or ""
         if server:
@@ -165,10 +175,10 @@ class LbFingerprint(Analyzer):
                 module="lbdetect", passive=False,
                 evidence={"product": vendor, "server": server}))
 
-        out += self._login_surface(asset, headers)
+        out += self._login_surface(asset, headers, ctx)
         return out
 
-    def _login_surface(self, asset: Asset, headers) -> list[Finding]:
+    def _login_surface(self, asset: Asset, headers, ctx: dict) -> list[Finding]:
         """Detect an interactive login / federation surface — from the root response, then
         (completeness) by probing well-known auth endpoints. One finding per distinct IdP."""
         found: dict[str, dict] = {}   # endpoint-url -> {idp, source, issuer}
@@ -182,6 +192,7 @@ class LbFingerprint(Analyzer):
             s, h, body = http_body(url)
             if s is None:
                 continue
+            _discover(ctx, h.get("Location") or "")   # auth-path redirect may reveal a new host
             issuer, hit = "", ""
             if (path.startswith("/.well-known/") and s == 200
                     and '"issuer"' in body and '"authorization_endpoint"' in body):

@@ -53,6 +53,11 @@ def _safe_url(host: str, port) -> str:
     return f"https://{host}" if p == 443 else f"https://{host}:{p}"
 
 
+_MAX_ROUNDS = 4       # analysis fixpoint iterations; convergence is usually 1-2
+_MAX_ASSETS = 500     # hard ceiling on the asset set — redirect targets are attacker-
+#                       controlled, so discovery must never drive unbounded work
+
+
 class Runner:
     def __init__(self, modules: list, authorize: str | None = None, verbose: bool = False):
         self.modules = [m for m in modules if m.available()]
@@ -73,41 +78,87 @@ class Runner:
         host = _connect_host(asset)   # the real connect target, not the raw host string
         return bool(host) and (host == scope or host.endswith("." + scope))
 
-    def recon(self, domain: str) -> Report:
+    def _enumerate(self, domain: str) -> list[Asset]:
+        """Passive discovery (never needs authorization), canonicalised + scope-filtered.
+        An enumerator (e.g. a Shodan vhost search) must never inject off-domain hosts."""
         assets = [Asset(domain=domain)]
-        ctx: dict = {"findings": [], "store": {}, "authorize": self.authorize}
-
-        # 1) enumerate (passive only — discovery never needs authorization).
-        # Keep only assets genuinely under the recon domain: an enumerator (e.g. a
-        # Shodan vhost search) must never inject off-domain hosts into scope.
         for m in self.modules:
             if isinstance(m, Enumerator) and m.passive:
                 assets.extend(m.enumerate(domain))
-        kept = []
-        for a in _dedupe_assets(assets):
-            if _under_domain(a, domain):
-                a.url = _safe_url(_connect_host(a), a.port)  # modules connect to the validated host only
-                kept.append(a)
-        assets = kept
+        return self._canonicalize(_dedupe_assets(assets), domain)
 
-        # 2) analyse — ONE ordered pass, so a later module sees tags an earlier one set
-        #    (e.g. `cve` reads the `software` tag written by lbdetect/exposure). Active
-        #    modules (those that contact the host) run only under --authorize and in-scope.
+    def _canonicalize(self, assets: list[Asset], domain: str) -> list[Asset]:
+        kept = []
+        for a in assets:
+            if _under_domain(a, domain):
+                a.url = _safe_url(_connect_host(a), a.port)   # connect only to the validated host
+                kept.append(a)
+        return kept
+
+    def _absorb(self, ctx: dict, assets: list[Asset], domain: str) -> list[Asset]:
+        """Fold hostnames an analyzer discovered (e.g. a redirect Location) into new assets
+        for the next fixpoint round. Scope-filtered to the recon domain and globally capped,
+        so attacker-controlled redirects can neither escape scope nor inflate the asset set."""
+        queue = ctx.get("discovered") or []
+        ctx["discovered"] = []
+        have = {a.key for a in assets}
+        new: list[Asset] = []
+        for host in queue:
+            if len(assets) + len(new) >= _MAX_ASSETS:
+                break
+            cand = Asset(domain=domain, host=str(host))
+            if not _under_domain(cand, domain):
+                continue                                      # off-domain redirect target -> drop
+            cand.url = _safe_url(_connect_host(cand), cand.port)
+            if cand.key in have:
+                continue
+            have.add(cand.key)
+            new.append(cand)
+        return new
+
+    def recon(self, domain: str) -> Report:
+        ctx: dict = {"findings": [], "store": {}, "authorize": self.authorize,
+                     "discovered": []}
+        assets = self._enumerate(domain)
         findings: list[Finding] = ctx["findings"]
-        for m in self.modules:
-            if not isinstance(m, Analyzer):
-                continue
+
+        analyzers = [m for m in self.modules if isinstance(m, Analyzer)]
+        domain_an = [m for m in analyzers if m.scope == "domain"]
+        asset_an = [m for m in analyzers if m.scope != "domain"]
+
+        # Domain-scope analyzers run ONCE — they assess the tenant/domain, not a host, so
+        # per-host discovery doesn't change their answer (e.g. federation posture).
+        dom_asset = Asset(domain=domain)
+        for m in domain_an:
             active = not m.passive
-            if active and not self.authorize:
+            if active and (not self.authorize or not self._in_scope(dom_asset)):
                 continue
-            targets = [Asset(domain=domain)] if m.scope == "domain" else assets
-            for a in targets:
-                if active and not self._in_scope(a):
+            if m.requirements_met(dom_asset):
+                if active:
+                    pace()
+                findings.extend(m.run(dom_asset, ctx))
+
+        # Asset-scope analyzers iterate to a FIXPOINT: an asset discovered during analysis
+        # (a redirect to a new in-domain host) re-enters and gets analysed too. Module-major
+        # within a round preserves tag ordering (cve reads the `software` lbdetect set).
+        analyzed: set = set()
+        for _ in range(_MAX_ROUNDS):
+            batch = [a for a in assets if a.key not in analyzed]
+            if not batch:
+                break
+            analyzed.update(a.key for a in batch)
+            for m in asset_an:
+                active = not m.passive
+                if active and not self.authorize:
                     continue
-                if m.requirements_met(a):
-                    if active:
-                        pace()                      # rate-limit active probing
-                    findings.extend(m.run(a, ctx))
+                for a in batch:
+                    if active and not self._in_scope(a):
+                        continue
+                    if m.requirements_met(a):
+                        if active:
+                            pace()                            # rate-limit active probing
+                        findings.extend(m.run(a, ctx))
+            assets.extend(self._absorb(ctx, assets, domain))
 
         findings.extend(correlate(findings, assets))
         return Report(domain, assets, findings)
